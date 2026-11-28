@@ -55,7 +55,7 @@
         "id_producto": "RAP-01",
         "name": "Empanada de Pino al Horno",
         "price": 1200,
-        "stock": 12,
+        "stock": 11,
         "category": "Comidas Rápidas",
         "ingredients": "Masa casera tradicional, pino de carne picada, aceituna, huevo y pasas",
         "is_active": true,

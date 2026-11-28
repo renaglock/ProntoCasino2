@@ -1,0 +1,101 @@
+[
+  {
+    "id": "MENU-01",
+    "name": "Pastel de Choclo",
+    "description": "Plato tradicional chileno horneado en paila de greda con ensalada y postre",
+    "ingredients": "Carne de vacuno, maíz dulce, huevo duro | Ensalada Mixta | Fruta de estación | Jugo o Agua",
+    "category": "Menú Normal",
+    "price": 4800,
+    "stock": 4,
+    "active": true,
+    "image_url": null
+  },
+  {
+    "id": "MENU-02",
+    "name": "Escalopa Kaiser con Puré Rústico",
+    "description": "Menú ejecutivo premium preparado al momento",
+    "ingredients": "Escalopa rellena de jamón y queso fundido | Puré rústico a la mantequilla | Postre especial",
+    "category": "Menú Ejecutivo",
+    "price": 6500,
+    "stock": 20,
+    "active": true,
+    "image_url": null
+  },
+  {
+    "id": "MENU-03",
+    "name": "Pollo a la Plancha con Arroz Integral",
+    "description": "Opción balanceada baja en calorías con ingredientes naturales",
+    "ingredients": "Pechuga de pollo a las finas hierbas | Arroz integral al vapor | Verduras salteadas",
+    "category": "Menú Hipocalórico",
+    "price": 4600,
+    "stock": 18,
+    "active": true,
+    "image_url": null
+  },
+  {
+    "id": "MENU-04",
+    "name": "Lasaña de Berenjenas y Espinaca",
+    "description": "Nutritiva lasaña 100% vegetariana horneada al gratín",
+    "ingredients": "Láminas de berenjena asada, espinaca fresca, salsa bechamel y queso mozzarella",
+    "category": "Menú Vegetariano",
+    "price": 4500,
+    "stock": 15,
+    "active": true,
+    "image_url": null
+  },
+  {
+    "id": "RAP-01",
+    "name": "Empanada de Pino al Horno",
+    "description": "Clásica empanada chilena al horno",
+    "ingredients": "Masa casera tradicional, pino de carne picada, aceituna, huevo y pasas",
+    "category": "Comidas Rápidas",
+    "price": 2000,
+    "stock": 12,
+    "active": true,
+    "image_url": null
+  },
+  {
+    "id": "RAP-02",
+    "name": "Completo Italiano",
+    "description": "Tradicional completo italiano con palta fresca",
+    "ingredients": "Pan lengua tostado, vienesa, tomate picado, palta fresca y mayonesa casera",
+    "category": "Comidas Rápidas",
+    "price": 2500,
+    "stock": 35,
+    "active": true,
+    "image_url": null
+  },
+  {
+    "id": "BEB-01",
+    "name": "Café de Grano",
+    "description": "Café caliente recién preparado",
+    "ingredients": "Café espresso recién molido o cortado con leche",
+    "category": "Bebidas",
+    "price": 1200,
+    "stock": 50,
+    "active": true,
+    "image_url": null
+  },
+  {
+    "id": "BEB-02",
+    "name": "Jugo Natural de Temporada",
+    "description": "Jugo 100% natural sin azúcar añadida",
+    "ingredients": "Frutilla, naranja o piña natural 500ml",
+    "category": "Bebidas",
+    "price": 1800,
+    "stock": 25,
+    "active": true,
+    "image_url": null
+  },
+  {
+    "id": "MENU-99",
+    "name": "Cazuela de Ave",
+    "description": "",
+    "ingredients": "Pollo, zapallo, choclo, papas",
+    "category": "Menú Normal",
+    "price": 4200,
+    "stock": 15,
+    "active": false,
+    "image_url": null
+  }
+]

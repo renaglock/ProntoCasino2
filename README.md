@@ -1,5 +1,8 @@
 # Pronto Casino Universidad 🍽️📱
 
+> **MVP nativo iOS disponible:** consulta [SwiftUI + API HTTPS + SQLite](docs/migracion_ios/README.md) para abrir el proyecto Xcode, iniciar el backend y probar el flujo entre estudiante y caja. La aplicación Kivy descrita a continuación se conserva como referencia.
+
+
 [![Python](https://img.shields.io/badge/Python-3.10%20%7C%203.11%20%7C%203.12%20%7C%203.13-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![KivyMD](https://img.shields.io/badge/KivyMD-2.0.0%20(M3)-29B6F6?logo=kivy&logoColor=white)](https://kivymd.readthedocs.io/)
 [![Architecture](https://img.shields.io/badge/Architecture-Clean%20%7C%20Multi--Tenant-4CAF50)](#-arquitectura-del-sistema)

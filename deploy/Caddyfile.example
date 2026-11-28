@@ -1,0 +1,6 @@
+# Replace with a domain you own before deploying. TLS is terminated by Caddy.
+api.example.com {
+    reverse_proxy 127.0.0.1:8000 {
+        flush_interval -1
+    }
+}

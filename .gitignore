@@ -50,3 +50,18 @@ screenshot_*.png
 snap_*.png
 *.png.tmp
 
+
+# Native iOS and API development
+DerivedData/
+*.xcuserstate
+xcuserdata/
+.pytest_cache/
+deploy/certs/
+backend/var/
+.env
+
+# Physical-device build output
+ios/build-device/
+
+# Local public certificate for device setup
+deploy/device-setup/
