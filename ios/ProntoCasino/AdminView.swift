@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct AdminView: View {
     @EnvironmentObject var store:AppStore
@@ -27,8 +28,10 @@ struct ProductEditor: View {
     @State private var ingredients=""
     @State private var category="Menú Normal"
     @State private var price=""
+    @State private var unitCost=""
     @State private var stock="0"
-    @State private var adjustment=""
+    @State private var stockEdited=false
+    private var validStock:Bool {Int(stock).map {(0...1_000_000).contains($0)} ?? false}
     @State private var active=true
     @State private var saving=false
     @State private var hasOffer=false
@@ -44,24 +47,23 @@ struct ProductEditor: View {
                     ForEach(Array(Set(store.categories+[category,"Menú Normal","Menú Ejecutivo","Menú Hipocalórico","Menú Vegetariano","Comidas Rápidas","Bebidas"])).sorted(),id:\.self) {Text($0).tag($0)}
                 }
                 TextField("Precio CLP",text:$price).keyboardType(.numberPad)
+                TextField("Costo unitario CLP (opcional)",text:$unitCost).keyboardType(.numberPad)
                 Toggle("Visible en menú",isOn:$active)
                 Toggle("Oferta",isOn:$hasOffer)
                 if hasOffer {TextField("Precio de oferta CLP",text:$offerPrice).keyboardType(.numberPad);TextField("Motivo de la oferta",text:$offerLabel)}
-                if product == nil {TextField("Stock inicial",text:$stock).keyboardType(.numberPad)}
-                Button("Guardar producto") {Task {await save()}}.disabled(saving || name.isEmpty || Int(price)==nil)
-            }
-            if let product {
-                Section("Inventario") {
-                    Text("Stock actual: \(store.products.first {$0.id==product.id}?.stock ?? product.stock)")
-                    TextField("Ajuste: 5 para sumar, -2 para restar",text:$adjustment).keyboardType(.numbersAndPunctuation)
-                    Button("Aplicar ajuste") {Task {await adjust(product)}}.disabled(saving || Int(adjustment)==nil)
+                LabeledContent("Stock disponible") {
+                    TextField("Cantidad",text:Binding(get:{stock},set:{stock=$0;stockEdited=true}))
+                        .keyboardType(.numberPad).multilineTextAlignment(.trailing).accessibilityIdentifier("admin.stock")
                 }
+                if !validStock {Text("Ingresa un número entero entre 0 y 1.000.000.").foregroundStyle(.red)}
+                else if stock=="0" {Text("Agotado").foregroundStyle(.secondary)}
+                Button("Guardar producto") {Task {await save()}}.disabled(saving || !validStock || name.isEmpty || Int(price)==nil)
             }
         }.navigationTitle(product == nil ? "Nuevo plato" : "Editar plato")
             .navigationBarTitleDisplayMode(.inline).toolbar(.visible,for:.navigationBar)
             .scrollDismissesKeyboard(.interactively)
             .onAppear {
-                if let product {name=product.name;description=product.description;ingredients=product.ingredients;category=product.category;price=String(product.price);active=product.active;hasOffer=product.isOffer;offerPrice=product.offerPrice.map(String.init) ?? "";offerLabel=product.offerLabel ?? ""}
+                if let product {stock=String(product.stock);name=product.name;description=product.description;ingredients=product.ingredients;category=product.category;price=String(product.price);unitCost=product.unitCost.map(String.init) ?? "";active=product.active;hasOffer=product.isOffer;offerPrice=product.offerPrice.map(String.init) ?? "";offerLabel=product.offerLabel ?? ""}
             }
             .toolbar {if product == nil {ToolbarItem(placement:.cancellationAction) {Button("Cerrar") {dismiss()}}}}
     }
@@ -70,11 +72,20 @@ struct ProductEditor: View {
         saving=true;defer {saving=false}
         var body:[String:Any]=["name":name,"description":description,"ingredients":ingredients,"category":category,"price":amount,"active":active]
         do {
+            if unitCost.isEmpty {
+                body["unit_cost"]=NSNull()
+            } else {
+                guard let cost=Int(unitCost), (0...1_000_000).contains(cost) else {
+                    throw APIError(status:0,message:"El costo unitario debe ser un entero entre 0 y 1.000.000.")
+                }
+                body["unit_cost"]=cost
+            }
             if hasOffer {
                 guard let offer=Int(offerPrice),offer>=0,offer<amount else {throw APIError(status:0,message:"La oferta debe ser menor al precio regular.")}
                 body["offer_price"]=offer;body["offer_label"]=offerLabel
             } else {body["offer_price"]=NSNull();body["offer_label"]=""}
             if let product {
+                if stockEdited, let quantity=Int(stock) {body["stock"]=quantity}
                 let _:APIMessage=try await store.api.request("/admin/products/\(product.id)",method:"PATCH",body:body)
             } else {
                 guard let quantity=Int(stock),quantity>=0 else {throw APIError(status:0,message:"Escribe un stock válido.")}
@@ -84,14 +95,7 @@ struct ProductEditor: View {
             try await store.reload();dismiss()
         } catch {store.report(error)}
     }
-    private func adjust(_ product:Product) async {
-        guard let delta=Int(adjustment) else {return}
-        saving=true;defer {saving=false}
-        do {
-            let _:APIMessage=try await store.api.request("/admin/products/\(product.id)/stock-adjustments",method:"POST",body:["delta":delta])
-            adjustment="";try await store.reload()
-        } catch {store.report(error)}
-    }
+
 }
 
 struct AdminStatistics: Decodable {
@@ -105,11 +109,13 @@ struct AdminStatistics: Decodable {
     struct StatusCount: Decodable, Identifiable {
         let status: String; let count: Int
         var id: String {status}
-        var label: String { ["pending":"Pendientes","confirmed":"En preparación","ready":"Listos","delivered":"Entregados"][status] ?? status }
+        var label: String { ["pending":"Pendientes","confirmed":"En preparación","ready":"Listos","delivered":"Entregados","cancelled":"Anulados"][status] ?? status }
     }
     let totalOrders: Int
     let deliveredCount: Int
     let activeCount: Int
+    let cancelledCount:Int
+    let totalRefunded:Int
     let totalCollected: Int
     let averageTicket: Int
     let medianTicket:Int
@@ -117,6 +123,11 @@ struct AdminStatistics: Decodable {
     let unitsSold: Int
     let deliveryRate: Double
     let categories: [Category]
+    let grossProfit:Int?
+    let unitsMissingCost:Int
+    let startDate:String
+    let endDate:String
+    let leastProducts:[RankedProduct]
     let topProducts: [RankedProduct]
     let statuses: [StatusCount]
 }
@@ -125,6 +136,16 @@ struct AdminDashboardView: View {
     @EnvironmentObject var store:AppStore
     @State private var tab="Platos"
     @State private var period="today"
+    @State private var anchor=Date()
+    @State private var pdf:SalesDocument?
+    @State private var exporting=false
+    @State private var downloading=false
+    @State private var exportName="Ventas"
+    private var query:String {
+        let components = Calendar(identifier:.gregorian).dateComponents([.year,.month,.day],from:anchor)
+        let date = String(format:"%04d-%02d-%02d",components.year!,components.month!,components.day!)
+        return "?period=\(period)&anchor=\(date)"
+    }
     @State private var statistics:AdminStatistics?
     @State private var loadError:String?
     @State private var creating=false
@@ -133,8 +154,8 @@ struct AdminDashboardView: View {
     @State private var filter="all"
     private var revision:String {store.orders.map {"\($0.id):\($0.status)"}.joined(separator:",")}
     private var history:[Order] {store.orders.filter {o in
-        (filter=="all" || (filter=="active" ? o.status != "delivered" : o.status==filter)) &&
-        (search.isEmpty || "\(o.comanda) \(o.customerName) \(o.items.map(\.name).joined(separator:" "))".localizedCaseInsensitiveContains(search))
+        (filter=="all" || (filter=="active" ? o.isActive : o.status==filter)) &&
+        (search.isEmpty || "\(o.displayCode) \(o.customerName) \(o.items.map(\.name).joined(separator:" "))".localizedCaseInsensitiveContains(search))
     }}
     var body:some View {
         ScrollView {
@@ -152,7 +173,11 @@ struct AdminDashboardView: View {
             }.padding(16)
         }.background(CasinoStyle.background).toolbar(.hidden,for:.navigationBar)
             .refreshable {await store.refresh();await load()}
-            .task(id:period+revision) {await load()}
+            .fileExporter(isPresented:$exporting,document:pdf,contentType:.pdf,defaultFilename:exportName) { result in
+                if case .failure(let error)=result {store.report(error)}
+                pdf=nil
+            }
+            .task(id:query+revision) {await load()}
             .sheet(isPresented:$creating) {NavigationStack {ProductEditor(product:nil)}}
             .confirmationDialog("¿Eliminar este plato del menú?",isPresented:Binding(get:{removing != nil},set:{if !$0 {removing=nil}}),titleVisibility:.visible) {
                 Button("Eliminar del menú",role:.destructive) {if let p=removing {Task {await hide(p)}}}
@@ -180,21 +205,31 @@ struct AdminDashboardView: View {
     private var sales:some View {
         VStack(alignment:.leading,spacing:16) {
             Text("Historial de ventas, estadísticas y auditoría de comandas.").foregroundStyle(.secondary)
-            Picker("Período",selection:$period) {Text("Hoy").tag("today");Text("7 días").tag("week");Text("30 días").tag("month");Text("Todo").tag("all")}.pickerStyle(.segmented)
+            Picker("Período",selection:$period) {Text("Día").tag("today");Text("Semana").tag("week");Text("Mes").tag("month");Text("Todo").tag("all")}.pickerStyle(.segmented)
+            if period != "all" {DatePicker("Fecha del período",selection:$anchor,in:...Date(),displayedComponents:.date)}
             if let loadError {Text(loadError).foregroundStyle(.red);Button("Reintentar") {Task {await load()}}}
             if let s=statistics {
+                Button {Task {await exportPDF()}} label:{
+                    Label(downloading ? "Preparando informe…" : "Exportar métricas en PDF",systemImage:"square.and.arrow.up")
+                        .frame(maxWidth:.infinity,minHeight:44)
+                }.casinoButton(prominent:true).disabled(downloading)
                 VStack(alignment:.leading,spacing:14) {
+                    Text(period=="all" ? "Hasta \(s.endDate)" : "\(s.startDate) al \(s.endDate)").font(.caption)
                     Text("Resumen Contable del Casino").font(.headline).foregroundStyle(CasinoStyle.blue)
                     Text(money(s.totalCollected)).font(.largeTitle.bold()).foregroundStyle(CasinoStyle.green)
                     Text("\(s.deliveredCount) entregados · Recaudación simulada").font(.subheadline).foregroundStyle(.secondary)
                     LazyVGrid(columns:[GridItem(.adaptive(minimum:130))],spacing:12) {
+                        metric("Ganancia bruta",s.grossProfit.map(money) ?? "Sin determinar",CasinoStyle.green)
                         metric("Ticket promedio",money(s.averageTicket),.cyan)
                         metric("Efectividad",String(format:"%.1f %%",s.deliveryRate),CasinoStyle.green)
                         metric("Despachados","\(s.unitsSold) un.",CasinoStyle.blue)
                         metric("Mediana",money(s.medianTicket),.cyan)
                         metric("Desviación estándar",money(s.standardDeviation),.orange)
                         metric("Pedidos activos","\(s.activeCount)",.teal)
+                        metric("Anulados","\(s.cancelledCount)",.red)
+                        metric("Devoluciones simuladas",money(s.totalRefunded),.orange)
                     }
+                    if s.unitsMissingCost>0 {Text("Falta el costo de \(s.unitsMissingCost) unidades al vender.").font(.caption)}
                     Text("Pagos simulados · sin cobros reales. Ventas de pedidos entregados, según fecha de creación (hora de Chile).").font(.caption).foregroundStyle(.secondary)
                 }.casinoCard()
                 VStack(alignment:.leading,spacing:16) {
@@ -219,10 +254,16 @@ struct AdminDashboardView: View {
                     }
                     if s.topProducts.isEmpty {Text("El ranking aparecerá al entregar pedidos.").foregroundStyle(.secondary)}
                 }.casinoCard()
+                VStack(alignment:.leading,spacing:14) {
+                    Text("Productos menos vendidos").font(.headline).foregroundStyle(CasinoStyle.blue)
+                    ForEach(s.leastProducts) { product in
+                        LabeledContent(product.name,value:"\(product.quantity) un.")
+                    }
+                }.casinoCard()
             } else if loadError==nil {ProgressView("Cargando ventas…")}
             Text("Auditoría Histórica de Pedidos (\(store.orders.count))").font(.title3.bold()).foregroundStyle(CasinoStyle.blue)
             TextField("Buscar comanda, cliente o plato…",text:$search).textFieldStyle(.roundedBorder)
-            Picker("Estado",selection:$filter) {Text("Todos").tag("all");Text("Entregados").tag("delivered");Text("Cocina").tag("active")}.pickerStyle(.segmented)
+            Picker("Estado",selection:$filter) {Text("Todos").tag("all");Text("Entregados").tag("delivered");Text("Cocina").tag("active");Text("Anulados").tag("cancelled")}.pickerStyle(.segmented)
             Text("Últimas 200 comandas. El período superior solo filtra las estadísticas.").font(.caption).foregroundStyle(.secondary)
             ForEach(history) {order in
                 VStack(alignment:.leading,spacing:12) {
@@ -239,10 +280,22 @@ struct AdminDashboardView: View {
         do {let _:APIMessage=try await store.api.request("/admin/products/\(p.id)",method:"PATCH",body:["active":false]);try await store.reload()} catch {store.report(error)}
         removing=nil
     }
+    private func exportPDF() async {
+        let selection=query
+        downloading=true
+        defer {downloading=false}
+        do {
+            let data=try await store.api.reportPDF("/admin/statistics.pdf"+selection)
+            guard selection==query else {return}
+            pdf=SalesDocument(data:data)
+            exportName="Pronto-Casino-\(period)-\(statistics?.endDate ?? "")"
+            exporting=true
+        } catch {store.report(error)}
+    }
     private func load() async {
         loadError=nil
-        let selected=period
-        do {let result:AdminStatistics=try await store.api.request("/admin/statistics?period=\(selected)");try Task.checkCancellation();if selected==period {statistics=result}}
+        let selected=query
+        do {let result:AdminStatistics=try await store.api.request("/admin/statistics"+selected);try Task.checkCancellation();if selected==query {statistics=result}}
         catch {if !Task.isCancelled {statistics=nil;loadError=error.localizedDescription}}
     }
 }
@@ -253,8 +306,8 @@ struct AdminHistoryView: View {
     @State private var filter="all"
     var filtered:[Order] {
         store.orders.filter {o in
-            (filter=="all" || (filter=="active" ? o.status != "delivered" : o.status==filter)) &&
-            (search.isEmpty || "\(o.comanda) \(o.customerName) \(o.day)".localizedCaseInsensitiveContains(search))
+            (filter=="all" || (filter=="active" ? o.isActive : o.status==filter)) &&
+            (search.isEmpty || "\(o.displayCode) \(o.customerName) \(o.day)".localizedCaseInsensitiveContains(search))
         }
     }
     var body: some View {
@@ -262,7 +315,7 @@ struct AdminHistoryView: View {
             Section {
                 Picker("Estado",selection:$filter) {
                     Text("Todos").tag("all");Text("Activos").tag("active")
-                    Text("Listos").tag("ready");Text("Entregados").tag("delivered")
+                    Text("Listos").tag("ready");Text("Entregados").tag("delivered");Text("Anulados").tag("cancelled")
                 }
             } footer:{Text("Hasta las 200 comandas más recientes. Las estadísticas incluyen todos los pedidos del período.")}
             if filtered.isEmpty {ContentUnavailableView("Sin resultados",systemImage:"magnifyingglass",description:Text("Prueba con otro nombre, número o estado."))}
@@ -273,4 +326,15 @@ struct AdminHistoryView: View {
             .searchable(text:$search,prompt:"Comanda, cliente o fecha")
             .refreshable {await store.refresh()}
     }
+}
+
+private struct SalesDocument:FileDocument {
+    static var readableContentTypes:[UTType] {[.pdf]}
+    let data:Data
+    init(data:Data) {self.data=data}
+    init(configuration:ReadConfiguration) throws {
+        guard let contents=configuration.file.regularFileContents else {throw CocoaError(.fileReadCorruptFile)}
+        data=contents
+    }
+    func fileWrapper(configuration:WriteConfiguration) throws -> FileWrapper {FileWrapper(regularFileWithContents:data)}
 }

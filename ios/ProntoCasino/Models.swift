@@ -18,6 +18,7 @@ struct Product: Codable, Identifiable {
     let price: Int
     let stock: Int
     let imageUrl: String?
+    let unitCost: Int?
     let offerPrice: Int?
     let offerLabel: String?
     var sellingPrice: Int {offerPrice ?? price}
@@ -35,8 +36,26 @@ struct OrderItem: Codable, Identifiable {
 
 struct Payment: Codable {
     let method: String
+    let source:String
+    let cardId:String?
+    let sourceLabel:String
     let isSimulated: Bool
     let amount: Int
+}
+
+struct OrderCancellation: Codable {
+    let reason:String
+    let previousStatus:String
+    let refundAmount:Int
+    let createdAt:String
+    let actorName:String
+    let isSimulated:Bool
+}
+struct PickupVerification: Decodable {
+    let order:Order
+    let verificationToken:String
+    let expiresAt:Double
+    var isValid:Bool {Date().timeIntervalSince1970 < expiresAt}
 }
 
 struct Order: Codable, Identifiable {
@@ -44,14 +63,21 @@ struct Order: Codable, Identifiable {
     let userId: String
     let customerName: String
     let comanda: Int
+    let orderCode: String?
+    var displayCode: String { orderCode ?? String(comanda) }
     let day: String
     let total: Int
     let status: String
     let createdAt: String
     let items: [OrderItem]
     let payment: Payment
+    let note:String?
+    var customerNote:String {note?.trimmingCharacters(in:.whitespacesAndNewlines) ?? ""}
+    let cancellation:OrderCancellation?
+    var isActive:Bool {["pending","confirmed","ready"].contains(status)}
+    var canCancel:Bool {status == "ready" || status == "delivered"}
     var statusLabel: String {
-        ["pending":"Pendiente", "confirmed":"En preparación", "ready":"Listo para retirar", "delivered":"Entregado"][status] ?? status
+        ["pending":"Pendiente", "confirmed":"En preparación", "ready":"Listo para retirar", "delivered":"Entregado", "cancelled":"Anulado"][status] ?? status
     }
 }
 
@@ -119,17 +145,74 @@ extension View {
 struct CasinoHeader:View {
     @EnvironmentObject var store:AppStore
     @State private var leaving=false
+    @State private var configuringServer=false
     var body:some View {
         ViewThatFits(in:.horizontal) {
-            HStack(spacing:12) {brand;Spacer(minLength:8);identity;exitButton}
-            HStack {brand;Spacer();exitButton}
+            HStack(spacing:12) {brand;Spacer(minLength:8);identity;serverButton;exitButton}
+            HStack {brand;Spacer();serverButton;exitButton}
         }.padding(.horizontal,16).padding(.vertical,10)
             .background(CasinoStyle.navy).foregroundStyle(.white)
+            .sheet(isPresented:$configuringServer) {ServerSettingsView()}
             .confirmationDialog("¿Cerrar sesión?",isPresented:$leaving,titleVisibility:.visible) {
                 Button("Salir",role:.destructive) {Task {await store.logout()}}
             }
     }
     private var brand:some View {HStack(spacing:8) {Image("ProntoLogo").resizable().scaledToFit().frame(width:38,height:38).clipShape(RoundedRectangle(cornerRadius:9)).accessibilityHidden(true);Text("PRONTO\nCASINO UCT").font(.headline.bold()).fixedSize(horizontal:false,vertical:true)}}
     private var identity:some View {Text(store.user?.role == "admin" ? "Administrador" : (store.user?.name.components(separatedBy:" ").first ?? "")).font(.subheadline.bold())}
+    private var serverButton:some View {Button {configuringServer=true} label:{Image(systemName:"network")}.casinoButton(color:.white).accessibilityLabel("Configurar servidor").disabled(store.busy)}
     private var exitButton:some View {Button {leaving=true} label:{Label("Salir",systemImage:"rectangle.portrait.and.arrow.right")}.casinoButton(color:.white).disabled(store.busy)}
+}
+
+
+struct DemoCard:Decodable,Identifiable {
+    let id:String
+    let name:String
+    let last4:String
+    let balance:Int
+    let active:Bool
+    var label:String {"\(name) •••• \(last4)"}
+}
+struct WalletMovement:Decodable,Identifiable {
+    let id:String
+    let cardId:String?
+    let kind:String
+    let amount:Int
+    let balanceAfter:Int
+    let description:String
+    let sourceLabel:String
+    let createdAt:String
+}
+struct DemoWallet:Decodable {
+    let balance:Int
+    let cards:[DemoCard]
+    let movements:[WalletMovement]
+    let isSimulated:Bool
+    var activeCards:[DemoCard] {cards.filter(\.active)}
+}
+struct WalletUpdate:Decodable {let wallet:DemoWallet}
+
+
+struct ServerSettingsView:View {
+    @EnvironmentObject var store:AppStore
+    @Environment(\.dismiss) private var dismiss
+    @State private var address=""
+    @State private var message:String?
+    var body:some View {
+        NavigationStack {
+            Form {
+                Section("Servidor HTTPS") {
+                    TextField("https://IP-del-Mac:8443",text:$address).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
+                    Text("Usa la dirección actual del Mac en la misma red que el iPhone.").font(.footnote).foregroundStyle(.secondary)
+                }
+                Section {
+                    Button("Guardar y volver al ingreso") {
+                        do {try store.configure(address);dismiss()} catch {message=error.localizedDescription}
+                    }
+                } footer:{Text("Si cambias la dirección, la sesión local se cerrará. Los pedidos, tarjetas y saldos siguen guardados en el servidor. El carrito pendiente se vaciará.")}
+                if let message {Text(message).foregroundStyle(.red)}
+            }.navigationTitle("Conexión").navigationBarTitleDisplayMode(.inline)
+                .toolbar {ToolbarItem(placement:.cancellationAction) {Button("Cerrar") {dismiss()}}}
+                .onAppear {address=store.server}
+        }
+    }
 }

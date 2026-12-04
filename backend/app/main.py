@@ -5,18 +5,20 @@ import sqlite3
 import time
 import uuid
 from contextlib import asynccontextmanager
+from datetime import date
 from pathlib import Path
 from typing import Annotated
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import JSONResponse, StreamingResponse, Response
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from starlette.concurrency import run_in_threadpool
 
 from .database import Database
-from .schemas import Login, Refresh, CreateOrder, Resolve, Status, ProductInput, ProductEdit, Stock
+from .schemas import Login, Register, Refresh, CreateOrder, Resolve, Status, ProductInput, ProductEdit, Stock, VerifyPickup, Deliver, CancelOrder, AddDemoCard, TopUp
 from .security import digest
 from . import services as svc
+from . import wallet
 
 
 def create_app(db_path=None,demo=None):
@@ -61,6 +63,10 @@ def create_app(db_path=None,demo=None):
     @app.post('/api/v1/auth/login')
     def login(body:Login): return svc.login(db,body)
 
+    @app.post('/api/v1/auth/register', status_code=201)
+    def register(body: Register):
+        return svc.register(db, body)
+
     @app.post('/api/v1/auth/guest')
     def guest():
         uid='guest-'+uuid.uuid4().hex
@@ -95,7 +101,27 @@ def create_app(db_path=None,demo=None):
     def products(u=Depends(user),include_inactive:bool=False):
         if include_inactive: svc.require_role(u,('admin',))
         with db.connect() as c:
-            return [{**dict(r),'active':bool(r['active'])} for r in c.execute('SELECT * FROM products WHERE active=1 OR ?=1 ORDER BY category,name',(int(include_inactive),))]
+            return [{**{k:r[k] for k in r.keys() if k != 'unit_cost' or u['role']=='admin'},'active':bool(r['active'])} for r in c.execute('SELECT * FROM products WHERE active=1 OR ?=1 ORDER BY category,name',(int(include_inactive),))]
+
+    @app.get('/api/v1/wallet')
+    def get_wallet(u=Depends(user)):
+        svc.require_role(u,('client','guest'))
+        return wallet.read(db,u['id'])
+
+    @app.post('/api/v1/wallet/cards',status_code=201)
+    def add_card(body:AddDemoCard,u=Depends(user),key=Depends(idempotency)):
+        svc.require_role(u,('client','guest'))
+        return wallet.add_card(db,u['id'],body,key)
+
+    @app.delete('/api/v1/wallet/cards/{cid}')
+    def delete_card(cid:str,u=Depends(user)):
+        svc.require_role(u,('client','guest'))
+        return wallet.remove_card(db,u['id'],cid)
+
+    @app.post('/api/v1/wallet/top-ups',status_code=201)
+    def top_up(body:TopUp,u=Depends(user),key=Depends(idempotency)):
+        svc.require_role(u,('client','guest'))
+        return wallet.top_up(db,u['id'],body,key)
 
     @app.post('/api/v1/orders',status_code=201)
     def create(body:CreateOrder,u=Depends(user),key=Depends(idempotency)):
@@ -104,7 +130,7 @@ def create_app(db_path=None,demo=None):
     def orders_for(u,active=False):
         with db.connect() as c:
             rows=c.execute('''SELECT id FROM orders WHERE (user_id=? OR ?=1)
-                AND (?=0 OR status!='delivered') ORDER BY created_at DESC LIMIT 200''',
+                AND (?=0 OR status IN ('pending','confirmed','ready')) ORDER BY created_at DESC LIMIT 200''',
                 (u['id'],int(u['role'] in svc.STAFF),int(active)))
             return [svc.read_order(c,r['id'],u) for r in rows.fetchall()]
 
@@ -120,7 +146,7 @@ def create_app(db_path=None,demo=None):
         with db.connect() as c:
             order=svc.read_order(c,oid,u)
             if order['user_id']!=u['id']: raise HTTPException(403,'Solo el cliente puede obtener su QR')
-            if order['status']=='delivered': raise HTTPException(409,'Pedido ya entregado')
+            if order['status'] in ('delivered','cancelled'): raise HTTPException(409,'Pedido ya entregado o anulado')
             return {'code':c.execute('SELECT pickup_code FROM orders WHERE id=?',(oid,)).fetchone()[0]}
 
     @app.get('/api/v1/cashier/orders')
@@ -134,29 +160,47 @@ def create_app(db_path=None,demo=None):
         with db.connect() as c:
             r=c.execute('SELECT id,status FROM orders WHERE pickup_code=?',(body.code,)).fetchone()
             if not r: raise HTTPException(404,'Código no encontrado')
-            if r['status']=='delivered': raise HTTPException(409,'Este código ya fue utilizado')
+            if r['status'] in ('delivered','cancelled'): raise HTTPException(409,'Este código ya fue utilizado o anulado')
             return svc.read_order(c,r['id'],u)
+
+    @app.post('/api/v1/cashier/pickup-verifications')
+    def verify_pickup(body:VerifyPickup,u=Depends(user)): return svc.verify_pickup(db,u,body)
+
+    @app.post('/api/v1/cashier/orders/{oid}/cancel')
+    def cancel(oid:str,body:CancelOrder,u=Depends(user),key=Depends(idempotency)):
+        return svc.cancel_order(db,u,oid,body,key)
 
     @app.patch('/api/v1/cashier/orders/{oid}/status')
     def status(oid:str,body:Status,u=Depends(user)): return svc.update_status(db,u,oid,body.status)
 
     @app.post('/api/v1/cashier/orders/{oid}/deliver')
-    def deliver(oid:str,u=Depends(user),key=Depends(idempotency)): return svc.deliver(db,u,oid,key)
+    def deliver(oid:str,body:Deliver,u=Depends(user),key=Depends(idempotency)): return svc.deliver(db,u,oid,body,key)
 
     @app.get('/api/v1/admin/statistics')
-    def statistics(period:str='today',u=Depends(user)):
+    def statistics(period:str='today', anchor:date | None=None, u=Depends(user)):
         svc.require_role(u,('admin',))
         from .analytics import report
-        return report(db,period)
+        return report(db,period,anchor)
+
+    @app.get('/api/v1/admin/statistics.pdf', response_class=Response, responses={200: {"content": {"application/pdf": {}}}})
+    def statistics_pdf(period:str='today', anchor:date | None=None, u=Depends(user)):
+        svc.require_role(u,('admin',))
+        from .analytics import report
+        from .report_pdf import sales_pdf
+        stats = report(db,period,anchor)
+        return Response(sales_pdf(stats), media_type='application/pdf', headers={
+            'Content-Disposition': f'attachment; filename="ProntoCasino-{period}-{stats["end_date"]}.pdf"',
+            'Cache-Control': 'no-store'
+        })
 
     @app.post('/api/v1/admin/products',status_code=201)
     def new_product(body:ProductInput,u=Depends(user)):
         svc.require_role(u,('admin',))
         pid='MENU-'+uuid.uuid4().hex[:8].upper()
         with db.connect(write=True) as c:
-            c.execute('INSERT INTO products(id,name,description,ingredients,category,price,stock,image_url,active,offer_price,offer_label) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
+            c.execute('INSERT INTO products(id,name,description,ingredients,category,price,stock,image_url,active,offer_price,offer_label,unit_cost) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
                 (pid,body.name,body.description,body.ingredients,body.category,body.price,body.stock,
-                 str(body.image_url) if body.image_url else None,int(body.active),body.offer_price,body.offer_label))
+                 str(body.image_url) if body.image_url else None,int(body.active),body.offer_price,body.offer_label,body.unit_cost))
             svc.event(c,'catalog.updated')
         return {'id':pid}
 
@@ -169,8 +213,12 @@ def create_app(db_path=None,demo=None):
             values={**dict(r),**body.model_dump(exclude_unset=True)}
             if values['offer_price'] is not None and values['offer_price'] >= values['price']:
                 raise HTTPException(422,'La oferta debe ser menor al precio regular')
-            c.execute('UPDATE products SET name=?,description=?,ingredients=?,category=?,price=?,active=?,offer_price=?,offer_label=? WHERE id=?',
-                (values['name'],values['description'],values['ingredients'],values['category'],values['price'],int(values['active']),values['offer_price'],values['offer_label'],pid))
+            c.execute('UPDATE products SET name=?,description=?,ingredients=?,category=?,price=?,active=?,offer_price=?,offer_label=?,unit_cost=? WHERE id=?',
+                (values['name'],values['description'],values['ingredients'],values['category'],values['price'],int(values['active']),values['offer_price'],values['offer_label'],values['unit_cost'],pid))
+            if body.stock is not None and body.stock != r['stock']:
+                c.execute('UPDATE products SET stock=? WHERE id=?', (body.stock, pid))
+                c.execute('INSERT INTO stock_adjustments(product_id,actor_id,delta,created_at) VALUES(?,?,?,?)',
+                          (pid, u['id'], body.stock - r['stock'], svc.now()))
             svc.event(c,'catalog.updated')
         return {'ok':True}
 

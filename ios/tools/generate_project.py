@@ -35,13 +35,14 @@ def configs(name,settings):
         ids.append(add(name+mode,f'isa = XCBuildConfiguration; name = {mode}; buildSettings = {{ {settings} {extra} }};'))
     return add(name+'configs',f'isa = XCConfigurationList; buildConfigurations = {array(ids)}; defaultConfigurationIsVisible = 0; defaultConfigurationName = Release;')
 project_config=configs('project','CLANG_ENABLE_MODULES = YES; SDKROOT = iphoneos; IPHONEOS_DEPLOYMENT_TARGET = 17.0; SWIFT_VERSION = 5.0;')
-common='CODE_SIGN_STYLE = Automatic; GENERATE_INFOPLIST_FILE = YES; TARGETED_DEVICE_FAMILY = 1; CURRENT_PROJECT_VERSION = 1; MARKETING_VERSION = 0.1.0;'
+common='CODE_SIGN_STYLE = Automatic; GENERATE_INFOPLIST_FILE = YES; TARGETED_DEVICE_FAMILY = "1,2"; CURRENT_PROJECT_VERSION = 1; MARKETING_VERSION = 0.1.0;'
 app_config=configs('app',common+''' ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon; PRODUCT_BUNDLE_IDENTIFIER = cl.prontocasino.demo; PRODUCT_NAME = "$(TARGET_NAME)";
 INFOPLIST_KEY_CFBundleDisplayName = "Pronto Casino";
 INFOPLIST_KEY_NSCameraUsageDescription = "Escanear el código QR de una comanda para retirarla en caja.";
 INFOPLIST_KEY_NSLocalNetworkUsageDescription = "Conectar con el servidor de pruebas de Pronto Casino en tu red local.";
 INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 ''')
 test_config=configs('test',common+' PRODUCT_BUNDLE_IDENTIFIER = cl.prontocasino.demo.uitests; PRODUCT_NAME = "$(TARGET_NAME)"; TEST_TARGET_NAME = ProntoCasino;')

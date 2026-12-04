@@ -96,3 +96,47 @@ el nivel exacto ni se verificaron todos los tamaños posibles.
 El 27 de noviembre de 2026, el usuario confirmó que modo claro y oscuro se ven
 correctamente y solicitó pausar las pruebas para priorizar funciones de la app original.
 Se inicia la ampliación de administración, estadísticas y acceso a caja.
+
+## QR obligatorio, anulaciones e ingreso — 28-11-2026
+
+- Compilación iOS firmada: BUILD SUCCEEDED; instalada en el iPhone 17.
+- 13 pruebas de backend aprobadas. Incluyen rechazo de entrega sin verificación QR, QR incorrecto, otra sesión/usuario/comanda, caducidad y reutilización; anulación de listo/entregado, permisos y motivo obligatorio; idempotencia y carreras entre entrega/anulación; migración de esquema v2 a v3 conservando relaciones.
+- Migración de la DB local verificada mediante comparación de todas las filas de las diez tablas existentes: se conservan los 10 pedidos y demás datos. integrity_check y foreign_key_check correctos. Respaldo local antes-qr-anulaciones-20261128-141700.sqlite3, en backend/var/checkpoints (ignorado por Git).
+- Servidor HTTPS reiniciado. Comprobación con CA válida y sesión de admin: salud, historial, cola activa y estadísticas correctos, sin crear o anular pedidos reales de prueba del usuario.
+- UI: campos de acceso vacíos, escáner obligatorio en entrega, formulario de anulación y animación de inicio implementados y compilados. Falta validación visual/manual de este nuevo flujo en el iPhone. Las pruebas API no acreditan la lectura óptica del nuevo flujo ni la animación.
+- XCTest actualizado para ingresar credenciales explícitas y usar las pestañas Menús/Carrito/Reservas; no ejecutado en esta iteración.
+
+## Billetera y pagos demo — 28-11-2026
+
+- Compilación firmada final: BUILD SUCCEEDED. Actualización instalada en iPhone 17 con devicectl.
+- 26 pruebas del backend aprobadas, incluidas inicialización única de saldos, tarjetas propias/ajenas/eliminadas, validación de importes, recarga atómica, pago con cuenta/tarjeta, saldo insuficiente sin cambiar stock, reintentos concurrentes y devolución al origen incluso con tarjeta archivada. Anulaciones legacy no generan dinero ficticio nuevo.
+- Migración local a SQLite v4 con comparación de todas las columnas preexistentes, integrity_check y foreign_key_check: correctos. Se conservaron los 11 pedidos existentes. Respaldo antes-billetera-20261128-145856.sqlite3 en backend/var/checkpoints.
+- Verificación HTTPS con CA confiable: cuenta de estudiante inicial $5.000 y tarjeta demo $10.000; repetir la lectura no reinicia los fondos. No se efectuaron compras/recargas sobre esa cuenta durante esta comprobación.
+- Servidor activo y /health correcto tras la instalación. Pendiente verificación visual/manual de Billetera, recarga y animación del pago en el iPhone. XCTest actualizado para continuar desde Pago listo a comanda/QR, no ejecutado en esta iteración.
+
+## Cambio a Compartir Internet — 28-11-2026
+
+- Mac: en0 172.20.10.3, gateway 172.20.10.1. Servidor HTTPS activo en todas las interfaces.
+- Certificado servidor renovado incluyendo IP nueva y conservando la CA confiable. curl validado por CA a https://172.20.10.3:8443/health correcto.
+- Usuario confirmó desde Safari del iPhone que /health muestra status: ok. Alcance del servidor desde el dispositivo confirmado.
+- Configuración de servidor accesible desde login y cabecera; compilación firmada correcta e instalada en iPhone 17. Pendiente que el usuario guarde la nueva URL e ingrese en la app.
+
+## Wi-Fi universitario — 01-12-2026
+
+- Mac verificado: en0 172.16.4.214, puerta de enlace 172.16.0.1.
+- Certificado servidor renovado con 172.16.4.214 y los nombres/IP anteriores, conservando la CA original.
+- API reiniciada en 0.0.0.0:8443. curl con validación de CA a https://172.16.4.214:8443/health devuelve status: ok desde el Mac.
+- Pendiente guardar la nueva URL en cada iPhone y comprobar alcance desde Safari en esa red. La prueba local no demuestra conectividad entre dispositivos del Wi-Fi universitario.
+
+### Diagnóstico de acceso desde iPhone en Wi-Fi universitario
+
+El usuario informó que Safari no logra abrir /health y que el iPhone tiene IP 172.16.3.233. Mac 172.16.4.214/16: ruta directa por en0 al iPhone, tres pings sin respuesta y vecino ARP incompleto. El servidor responde localmente por su IP y HTTPS; firewall de macOS desactivado. La evidencia apunta a aislamiento/filtrado entre clientes o a falta de alcance del teléfono en esa red, no a un fallo exclusivo de la app. No se cambió el firewall ni se desactivó TLS. Se requiere confirmar con TI la comunicación entre equipos o volver al hotspot previamente probado.
+
+### Notas y avisos de comandas (2 de diciembre de 2026)
+- Backend: 28 pruebas aprobadas, incluidas nota opcional, máximo de 500 caracteres, permisos, QR e idempotencia con nota.
+- Swift: comprobaciones ejecutables en ios/tests/main.swift verifican inicio sin alertas históricas, pedido nuevo, listo, repetición de eventos, persistencia, propiedad y estados terminales.
+- Compilación Debug para dispositivo iOS aprobada.
+- Nota destacada en lista y detalle, conservada al fallar el pago; se limpia al vaciar/completar el carrito.
+- Avisos visuales y sonido con app abierta/conectada; se deduplican por servidor y usuario. El sonido respeta silencio y puede desactivarse/probarse desde Reservas o Caja.
+- Pedidos listos permanecen destacados en Menús, Reservas y detalle. No se implementaron push ni avisos con la app cerrada.
+- Pendiente: instalar en iPhone (no disponible al comprobar dispositivos) y verificar visualmente y escuchar el aviso entre dos dispositivos.

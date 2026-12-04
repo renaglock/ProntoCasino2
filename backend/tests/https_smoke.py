@@ -36,7 +36,7 @@ def listen():
     except Exception as exc:
         failures.append(str(exc));ready.set()
 
-r=student.post('/orders',headers={'Idempotency-Key':pid+'-order'},json={'items':[{'product_id':pid,'quantity':1}],'payment_method':'simulated'})
+r=student.post('/orders',headers={'Idempotency-Key':pid+'-order'},json={'items':[{'product_id':pid,'quantity':1}],'payment_method':'wallet'})
 r.raise_for_status();oid=r.json()['id']
 thread=threading.Thread(target=listen,daemon=True);thread.start()
 assert ready.wait(10) and not failures,failures
@@ -45,7 +45,8 @@ resolved=cashier.post('/cashier/resolve-code',json={'code':code});resolved.raise
 assert resolved.json()['id']==oid
 for status in ('confirmed','ready'):
     cashier.patch('/cashier/orders/'+oid+'/status',json={'status':status}).raise_for_status()
-cashier.post('/cashier/orders/'+oid+'/deliver',headers={'Idempotency-Key':pid+'-deliver'}).raise_for_status()
+verification=cashier.post('/cashier/pickup-verifications',json={'code':code,'order_id':oid});verification.raise_for_status()
+cashier.post('/cashier/orders/'+oid+'/deliver',headers={'Idempotency-Key':pid+'-deliver'},json={'verification_token':verification.json()['verification_token']}).raise_for_status()
 assert done.wait(10),('No live delivery event',failures,seen)
 assert student.get('/orders/'+oid).json()['status']=='delivered'
 admin.patch('/admin/products/'+pid,json={'active':False}).raise_for_status()

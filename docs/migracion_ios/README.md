@@ -189,3 +189,34 @@ Los pagos continúan siendo simulados; no se han conectado BAES, Webpay ni auten
 ### Ajustes visuales del 28-11-2026
 
 Carrito pasa a una pestaña junto a Menús/Reservas para clientes e invitados, con badge de cantidad, Vaciar y confirmación seguida del detalle QR. Se elimina el panel superpuesto del catálogo. Fondo gris claro neutro en modo claro y gris adaptado en oscuro. Botones prominentes con texto blanco explícito; iconos estándar banknote.fill para Caja y person.crop.circle.fill para Admin. La imagen aportada por el usuario se incorpora sin rediseño como AppIcon y ProntoLogo (ingreso y cabecera).
+
+### Entrega con QR y anulación — 28-11-2026
+
+- En Caja y en el detalle de cualquier comanda, confirmar entrega exige un escaneo por cámara. Se eliminó la entrada manual del código de retiro. Abrir el pedido desde la lista permite consultar y avanzar cocina, pero no entregar sin QR.
+- POST `/api/v1/cashier/pickup-verifications` acepta el QR y opcionalmente `order_id` para exigir la comanda abierta. Devuelve el pedido y un token opaco válido durante 120 segundos, ligado al pedido, al usuario y a su sesión. Solo verifica pedidos `ready`.
+- POST `/api/v1/cashier/orders/{oid}/deliver` requiere ahora `verification_token` y `Idempotency-Key`. La validación se consume en la misma transacción que la entrega; rechaza QR equivocado, vencido, reutilizado y de otra sesión. El servidor verifica la posesión del QR y la autorización; la captura óptica se exige en el cliente oficial, no se atestigua por hardware en la API.
+- POST `/api/v1/cashier/orders/{oid}/cancel` requiere rol cajero/admin, `reason` (3–500 caracteres) e idempotencia. Solo acepta pedidos `ready` o `delivered`, cambia a `cancelled` y registra una única devolución **simulada**, motivo, actor, estado anterior y fecha. Conserva el pedido, pago e historial; no repone automáticamente alimentos preparados/devueltos al stock.
+- Las comandas anuladas desaparecen de la cola activa y no pueden volver a entregarse ni mostrar un QR vigente. El cambio se publica por SSE al cliente. Caja incorpora Entregados/Anulados; Admin añade filtro Anulados y métricas de devoluciones. La recaudación y ranking excluyen anulaciones; el filtro temporal sigue siendo la fecha de creación del pedido, también para devoluciones.
+- SQLite versión 3 amplía los estados de orders y añade pickup_verifications/cancellations. Migración transaccional con verificación de claves foráneas, preservando todos los pedidos y relaciones existentes.
+- Correo y contraseña inician vacíos. Los accesos demo solo rellenan los campos al pulsarlos explícitamente. Una sesión válida en Keychain sigue restaurándose automáticamente.
+- Apertura de marca de 1,4 segundos, logo con escala/desplazamiento y fundido al contenido. No espera a la red. Con Reducir movimiento se usa una transición breve sin desplazamiento; no se repite al regresar del segundo plano.
+
+### Billetera y pagos ficticios — 28-11-2026
+
+- Nueva pestaña Billetera para estudiantes e invitados, acceso también desde Carrito. Saldo de cuenta, tarjetas activas/eliminadas, recarga e historial de los últimos 100 movimientos. Todos los importes son pesos chilenos enteros y están etiquetados como demostración.
+- Primera consulta de billetera: $5.000 de cuenta y una tarjeta demo de $10.000 por usuario. Se conceden una sola vez; iniciar sesión/reiniciar la API no restaura fondos ni tarjetas eliminadas. Un nuevo invitado es otro usuario y recibe su propia billetera.
+- Agregar tarjeta genera un identificador ficticio y cuatro dígitos; cada nueva tarjeta demo comienza con $10.000. No se solicitan ni almacenan PAN/CVV ni se integra una pasarela. Eliminar archiva la tarjeta; conserva su saldo y recibe devoluciones, pero no permite nuevas compras o recargas.
+- GET `/api/v1/wallet`: saldos, tarjetas y movimientos del usuario autenticado.
+- POST `/api/v1/wallet/cards`: `{name}` + Idempotency-Key. DELETE `/api/v1/wallet/cards/{id}` archiva únicamente tarjetas propias.
+- POST `/api/v1/wallet/top-ups`: `{card_id,amount}` + Idempotency-Key. Débito de tarjeta y abono de cuenta en una única transacción. Rechaza saldos insuficientes, tarjetas ajenas/eliminadas, importes no enteros o fuera de 1–1.000.000.
+- POST `/api/v1/orders` exige `payment_method: wallet|card` y `card_id` solo para tarjeta. Ya no admite el método libre `simulated` para pedidos nuevos. Saldo, inventario, pedido, pago y movimientos se registran atómicamente: cualquier error revierte todo. El precio lo calcula el servidor. Los reintentos conservan la clave de idempotencia mientras no cambien carrito/medio.
+- La respuesta payment mantiene method=simulated e is_simulated=true; añade source, card_id y source_label. Los pedidos anteriores se migran a source=legacy sin alterar su importe.
+- Anular devuelve una sola vez al medio de origen, aunque la tarjeta esté archivada. Un pedido legacy nunca debitó billetera: su anulación no crea saldo. Los eventos wallet.updated actualizan los saldos en clientes conectados por SSE.
+- SQLite v4: wallets, demo_cards, wallet_transfers, wallet_movements y wallet_operations; nuevas columnas de payments. El historial guarda movimientos de compra, recarga, devolución y saldo inicial. Una recarga genera un cargo y un abono enlazados, cuya suma es cero.
+- Confirmación visual: Procesando → Pago listo/Saldo añadido solo después de la respuesta del servidor. Los errores muestran saldo insuficiente u otra causa; una interrupción de red pide reintentar con los mismos datos y no afirma un rechazo sin conocer el resultado. Animaciones adaptadas a Reducir movimiento.
+
+### Red Compartir Internet — 28-11-2026
+
+Mac verificado en en0 con IP 172.20.10.3 y puerta de enlace 172.20.10.1. URL de pruebas: https://172.20.10.3:8443. El servidor escucha en 0.0.0.0:8443. Se renovó solo el certificado servidor, conservando la CA original, con SAN para localhost, 127.0.0.1, 172.20.10.3, 192.168.1.14 y MacBook-Air-de-yeremi.local. curl a /health por la nueva IP, con validación de CA, responde correctamente desde el Mac.
+
+La IP puede cambiar al reconectar el hotspot; comprobarla antes de presentar. No es necesario recompilar para cambiarla: Configurar servidor en el ingreso, o icono de red de la cabecera con sesión iniciada. Guardar una URL diferente cierra la sesión local y vacía el carrito pendiente, conservando pedidos y saldos del servidor. Iniciar sesión nuevamente. Cada dispositivo tiene su propia configuración. Comprobar desde Safari del iPhone la URL /health para verificar alcance de red.

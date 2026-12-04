@@ -8,56 +8,138 @@ struct CashierView: View {
     @State private var scanning = false
     @State private var selected: Order?
     @State private var resolving = false
+    @State private var filter="active"
+    @State private var selectedVerification:PickupVerification?
+    private var shown:[Order] {store.orders.filter {filter=="active" ? $0.isActive : !$0.isActive}}
+    @Environment(\.horizontalSizeClass) private var widthClass
+
     var body: some View {
-        ScrollView {
-            VStack(alignment:.leading,spacing:16) {
-                Text("Caja y Cocina UCT").font(.title2.bold()).foregroundStyle(CasinoStyle.blue)
-                Text("Escanea una comanda o abre un pedido de la cola para gestionar su retiro.").foregroundStyle(.secondary)
-                VStack(alignment:.leading,spacing:14) {
-                    Button {Task {await startScanner()}} label:{Label("Escanear QR",systemImage:"qrcode.viewfinder").frame(maxWidth:.infinity)}.casinoButton(prominent:true)
-                    TextField("Pegar código de retiro",text:$code).textInputAutocapitalization(.never).autocorrectionDisabled().textFieldStyle(.roundedBorder)
-                    Button("Abrir pedido") {Task {await resolve(code)}}.casinoButton().disabled(code.isEmpty || resolving)
-                }.casinoCard()
-                Text("Pedidos activos").font(.headline).foregroundStyle(CasinoStyle.blue)
-                ForEach(store.orders.filter {$0.status != "delivered"}) {order in
-                    VStack(alignment:.leading,spacing:12) {
-                        OrderRow(order:order)
-                        NavigationLink {OrderDetailView(initial:order)} label:{Label("Abrir comanda",systemImage:"receipt").frame(maxWidth:.infinity)}.casinoButton(prominent:true)
-                    }.casinoCard()
+        GeometryReader { geometry in
+            let wide = widthClass == .regular && geometry.size.width >= 830 && geometry.size.width > geometry.size.height
+            HStack(spacing: 0) {
+                queue(wide: wide)
+                    .frame(width: wide ? min(440, geometry.size.width * 0.40) : nil)
+                if wide {
+                    Divider()
+                    if let selected {
+                        detail(selected)
+                    } else {
+                        ContentUnavailableView("Selecciona una comanda", systemImage: "receipt",
+                                               description: Text("Elige un pedido de la cola o escanea su QR."))
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
                 }
-                if store.orders.allSatisfy({$0.status == "delivered"}) {Text("No hay pedidos pendientes.").foregroundStyle(.secondary)}
-            }.padding(16)
-        }.background(CasinoStyle.background).navigationTitle("Caja").navigationBarTitleDisplayMode(.inline).toolbar(.visible,for:.navigationBar).refreshable {await store.refresh()}
-            .sheet(isPresented:$scanning,onDismiss:{if !code.isEmpty {Task {await resolve(code)}}}) {
+            }
+            .sheet(item: Binding(get: { wide ? nil : selected }, set: { if !wide { selected = $0 } })) { order in
                 NavigationStack {
-                    QRScanner(found:{value in code=value;scanning=false},failed:{message in scanning=false;store.error=message})
-                        .ignoresSafeArea(edges:.bottom)
-                        .navigationTitle("Escanear comanda")
-                        .toolbar {ToolbarItem(placement:.cancellationAction) {Button("Cancelar") {scanning=false}}}
+                    detail(order).toolbar {
+                        ToolbarItem(placement: .confirmationAction) { Button("Cerrar") { selected = nil } }
+                    }
                 }
             }
-            .sheet(item:$selected) {order in
-                NavigationStack {OrderDetailView(initial:order).toolbar {ToolbarItem(placement:.confirmationAction) {Button("Cerrar") {selected=nil}}}}
-            }
+        }
+        .background(CasinoStyle.background)
+        .navigationTitle("Caja").navigationBarTitleDisplayMode(.inline)
+        .sheet(isPresented: $scanning, onDismiss: {
+            if !code.isEmpty { Task { await resolve(code) } }
+        }) {
+            PickupScannerSheet { value in code = value; scanning = false }
+        }
     }
+
+    private func detail(_ order: Order) -> some View {
+        OrderDetailView(initial: order, scannedVerification: selectedVerification)
+            .id(selectedVerification?.verificationToken ?? order.id)
+            .frame(maxWidth: .infinity)
+    }
+
+    private func queue(wide: Bool) -> some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 16) {
+                Text("Caja y Cocina UCT").font(.title2.bold()).foregroundStyle(CasinoStyle.blue)
+                Button {
+                    code = ""
+                    scanning = true
+                } label: {
+                    Label("Escanear QR", systemImage: "qrcode.viewfinder")
+                        .font(.title3.bold()).frame(maxWidth: .infinity, minHeight: 52)
+                }.casinoButton(prominent: true).disabled(resolving)
+                if resolving { ProgressView("Validando QR…") }
+                OrderSoundSettings()
+                HStack {
+                    queueFilter("Activos", value: "active", icon: "tray.full.fill")
+                    queueFilter("Historial", value: "history", icon: "clock.fill")
+                }
+                ForEach(shown) { order in
+                    VStack(alignment: .leading, spacing: 12) {
+                        OrderRow(order: order)
+                        Button {
+                            selectedVerification = nil
+                            selected = order
+                        } label: {
+                            Label("Abrir comanda", systemImage: "receipt")
+                                .font(.headline).frame(maxWidth: .infinity, minHeight: 48)
+                        }.casinoButton(prominent: true)
+                    }.casinoCard().overlay {
+                        if wide && selected?.id == order.id {
+                            RoundedRectangle(cornerRadius: 20).strokeBorder(CasinoStyle.blue, lineWidth: 2)
+                                .allowsHitTesting(false)
+                        }
+                    }
+                }
+                if shown.isEmpty { Text("No hay pedidos en esta sección.").foregroundStyle(.secondary) }
+            }.padding(16)
+        }.refreshable { await store.refresh() }
+    }
+
+    private func queueFilter(_ title: String, value: String, icon: String) -> some View {
+        Button {
+            if filter != value { selected = nil; selectedVerification = nil; filter = value }
+        } label: {
+            Label(title, systemImage: icon).frame(maxWidth: .infinity, minHeight: 44)
+        }
+        .casinoButton(prominent: filter == value)
+        .accessibilityAddTraits(filter == value ? .isSelected : [])
+    }
+
     private func resolve(_ value:String) async {
-        resolving=true
+        resolving=true;code="";selectedVerification=nil
         defer {resolving=false}
-        do {let result:Order=try await store.api.request("/cashier/resolve-code",method:"POST",body:["code":value]); selected=result}
-        catch {store.report(error)}
+        do {
+            selectedVerification=nil
+            let result:Order=try await store.api.request("/cashier/resolve-code",method:"POST",body:["code":value])
+            if result.status=="ready" {
+                let verified:PickupVerification=try await store.api.request("/cashier/pickup-verifications",method:"POST",body:["code":value,"order_id":result.id])
+                selectedVerification=verified
+                store.remember(verified.order)
+                selected=verified.order
+            } else {store.remember(result);selected=result}
+        } catch {store.report(error)}
     }
-    private func startScanner() async {
-        guard DataScannerViewController.isSupported else {
-            store.error="La cámara QR no está disponible en este dispositivo o simulador. Puedes pegar el código o abrir la comanda de la lista."
-            return
+}
+
+struct PickupScannerSheet:View {
+    @Environment(\.dismiss) private var dismiss
+    let found:(String)->Void
+    @State private var ready=false
+    @State private var message:String?
+    var body:some View {
+        NavigationStack {
+            Group {
+                if let message {
+                    ContentUnavailableView("Cámara requerida",systemImage:"camera",description:Text(message))
+                } else if ready {
+                    QRScanner(found:found,failed:{message=$0}).ignoresSafeArea(edges:.bottom)
+                } else {ProgressView("Preparando cámara…")}
+            }.navigationTitle("Escanear comanda").navigationBarTitleDisplayMode(.inline)
+                .toolbar {ToolbarItem(placement:.cancellationAction) {Button("Cancelar") {dismiss()}}}
+                .task {
+                    guard DataScannerViewController.isSupported else {message="Usa un iPhone o iPad compatible con cámara para escanear el QR. No se puede confirmar una entrega sin escanear.";return}
+                    let allowed=await AVCaptureDevice.requestAccess(for:.video)
+                    guard allowed && DataScannerViewController.isAvailable else {message="Activa el permiso de Cámara en Ajustes para Pronto Casino y vuelve a abrir el escáner.";return}
+                    ready=true
+                }
         }
-        let allowed=await AVCaptureDevice.requestAccess(for:.video)
-        guard allowed && DataScannerViewController.isAvailable else {
-            store.error="Permite el acceso a la cámara en Ajustes para escanear códigos QR."
-            return
-        }
-        code=""
-        scanning=true
     }
 }
 
@@ -70,7 +152,7 @@ struct QRScanner: UIViewControllerRepresentable {
         let controller=DataScannerViewController(recognizedDataTypes:[.barcode(symbologies:[.qr])],qualityLevel:.balanced,recognizesMultipleItems:false,isGuidanceEnabled:true,isHighlightingEnabled:true)
         controller.delegate=context.coordinator
         do {try controller.startScanning()} catch {
-            DispatchQueue.main.async {context.coordinator.failed("No se pudo iniciar la cámara. Abre la comanda desde la lista.")}
+            DispatchQueue.main.async {context.coordinator.failed("No se pudo iniciar la cámara. Cierra el escáner y vuelve a intentarlo. La entrega requiere escanear el QR.")}
         }
         return controller
     }

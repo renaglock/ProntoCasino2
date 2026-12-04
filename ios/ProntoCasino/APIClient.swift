@@ -42,6 +42,21 @@ final class APIClient {
         return request
     }
 
+    func reportPDF(_ path: String, retry: Bool = true) async throws -> Data {
+        var request = try makeRequest(path)
+        request.setValue("application/pdf", forHTTPHeaderField: "Accept")
+        let (data, response) = try await session.data(for: request)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        if status == 401 && retry {
+            try await renew()
+            return try await reportPDF(path, retry: false)
+        }
+        guard status == 200, response.mimeType == "application/pdf" else {
+            throw APIError(status: status, message: "No se pudo descargar el informe.")
+        }
+        return data
+    }
+
     func request<T: Decodable>(_ path: String, method: String = "GET", body: [String: Any]? = nil, key: String? = nil, retry: Bool = true) async throws -> T {
         let request = try makeRequest(path, method: method, body: body, key: key)
         let (data, response) = try await session.data(for: request)
