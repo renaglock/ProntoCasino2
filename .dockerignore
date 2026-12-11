@@ -1,0 +1,8 @@
+**
+!backend/
+!backend/requirements.txt
+!backend/app/
+!backend/app/**
+backend/app/**/__pycache__
+!deploy/
+!deploy/bootstrap_remote.py

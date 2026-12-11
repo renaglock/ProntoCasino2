@@ -25,6 +25,10 @@ def create_app(db_path=None,demo=None):
     db=Database(db_path or os.getenv('PRONTO_DB',str(Path(__file__).parents[1]/'var'/'pronto.sqlite3')))
     demo = os.getenv('PRONTO_DEMO','0')=='1' if demo is None else demo
 
+    remote_demo = os.getenv('PRONTO_REMOTE_DEMO') == '1'
+    if remote_demo and demo:
+        raise RuntimeError('La demo remota no admite cuentas preconfiguradas')
+
     @asynccontextmanager
     async def lifespan(app):
         await run_in_threadpool(db.initialize,demo)
@@ -65,10 +69,14 @@ def create_app(db_path=None,demo=None):
 
     @app.post('/api/v1/auth/register', status_code=201)
     def register(body: Register):
+        if remote_demo:
+            raise HTTPException(403, 'El registro está cerrado para esta demostración')
         return svc.register(db, body)
 
     @app.post('/api/v1/auth/guest')
     def guest():
+        if remote_demo:
+            raise HTTPException(403, 'Usa una cuenta asignada para la demostración')
         uid='guest-'+uuid.uuid4().hex
         with db.connect(write=True) as c:
             c.execute('INSERT INTO users(id,name,email,password_hash,salt,role) VALUES(?,?,?,?,?,?)',

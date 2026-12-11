@@ -1,0 +1,13 @@
+services:
+  api:
+    build: .
+    environment:
+      PRONTO_DEMO: "0"
+      PRONTO_REMOTE_DEMO: "1"
+    ports:
+      - "127.0.0.1:18080:8000"
+    volumes:
+      - remote_data:/data
+    restart: unless-stopped
+volumes:
+  remote_data:
